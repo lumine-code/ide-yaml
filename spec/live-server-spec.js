@@ -47,6 +47,17 @@ describe("ide-yaml bundled server", () => {
 
   it("exercises every advertised feature and the document lifecycle", async () => {
     const schemaPath = path.join(rootPath, "schema.json");
+    const filePath = path.join(rootPath, "fixture.yaml");
+    const uri = fileUri(filePath);
+    // Schema matching uses both the original URI and the normalized URI.
+    // Match their exact paths so globstar does not skip hidden ancestors.
+    const pathname = new URL(uri).pathname;
+    const normalizedPathname = decodeURIComponent(pathname)
+      .replace(/^\/[A-Z]:/, (drive) => drive.toLowerCase())
+      .replace(/[?#]/g, (delimiter) => encodeURIComponent(delimiter));
+    const filePatterns = [pathname, normalizedPathname].map((pattern) =>
+      pattern.replace(/[\\*?{}()[\]!+@|]/g, "\\$&"),
+    );
     fs.writeFileSync(
       schemaPath,
       JSON.stringify({
@@ -66,12 +77,11 @@ describe("ide-yaml bundled server", () => {
       }),
     );
     lumine.config.set("ide-yaml.yaml.schemas", {
-      [fileUri(schemaPath)]: "fixture.yaml",
+      [fileUri(schemaPath)]: filePatterns,
     });
     lumine.config.set("ide-yaml.yaml.schemaStore.enable", false);
     lumine.config.set("ide-yaml.yaml.kubernetesCRDStore.enable", false);
 
-    const filePath = path.join(rootPath, "fixture.yaml");
     const source = [
       "name:      42",
       "anchor: &shared hello",
@@ -85,7 +95,6 @@ describe("ide-yaml bundled server", () => {
       "",
     ].join("\n");
     fs.writeFileSync(filePath, source);
-    const uri = fileUri(filePath);
     const { capabilities } = await client.start();
     client.open(uri, "yaml", source);
 
