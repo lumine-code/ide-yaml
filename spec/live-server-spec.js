@@ -1,11 +1,11 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const main = require("../lib/main");
 const { LiveLspClient, fileUri, position, positionParams } = require("./helpers/live-lsp-client");
 
 const registerAdapter = () => {
   let adapter;
+  const main = lumine.packages.getActivePackage("ide-yaml").mainModule;
   const disposable = main.consumeIde({
     registerAdapter(registered) {
       adapter = registered;
@@ -96,6 +96,7 @@ describe("ide-yaml bundled server", () => {
     ].join("\n");
     fs.writeFileSync(filePath, source);
     const { capabilities } = await client.start();
+    expect(client.launch.cwd).toBe(rootPath);
     client.open(uri, "yaml", source);
 
     expect(capabilities.completionProvider).toBeDefined();

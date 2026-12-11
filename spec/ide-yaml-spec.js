@@ -1,15 +1,17 @@
-const { serverContext } = require("./helpers/server-context");
-const fs = require("fs");
+const { resolveAdapterServer, serverContext } = require("./helpers/server-context");
 const path = require("path");
 const { pathToFileURL } = require("url");
-const { resolveServer: resolveServerWithContext, managedServer } = require("../lib/server");
+const { managedServer, stdioServer } = require("../lib/server");
+const resolveServerWithContext = (context, configuredPath) => {
+  lumine.config.set(stdioServer.configuredPathKey, configuredPath);
+  return resolveAdapterServer({ stdioServer }, context);
+};
 const resolveServer = (configuredPath, managedServer = null) =>
   resolveServerWithContext(serverContext({ rootPath: __dirname, managedServer }), configuredPath);
 
-const main = require("../lib/main");
-
 const registerAdapter = () => {
   let adapter;
+  const main = lumine.packages.getActivePackage("ide-yaml").mainModule;
   const disposable = main.consumeIde({
     registerAdapter(registered) {
       adapter = registered;
@@ -22,27 +24,38 @@ const registerAdapter = () => {
 };
 
 describe("ide-yaml server resolution", () => {
+  afterEach(() => lumine.config.unset(stdioServer.configuredPathKey));
+
   it("prefers the configured path", async () => {
     const launch = await resolveServer(process.execPath);
     expect(launch.command).toBe(process.execPath);
     expect(launch.args).toEqual(["--stdio"]);
+    expect(launch.cwd).toBe(__dirname);
+  });
+
+  it("runs a configured JavaScript entry with Node", async () => {
+    const configured = require.resolve("./helpers/server-context");
+    const launch = await resolveServer(configured);
+    expect(launch.command).toBe(process.execPath);
+    expect(launch.args).toEqual([configured, "--stdio"]);
+    expect(launch.env.ELECTRON_RUN_AS_NODE).toBe("1");
   });
 
   it("falls back to the bundled server module", async () => {
     const launch = await resolveServer("");
     expect(launch.command).toBe(process.execPath);
-    expect(fs.existsSync(launch.args[0])).toBe(true);
-    expect(launch.args[1]).toBe("--stdio");
+    const bundled = require.resolve("yaml-language-server/bin/yaml-language-server");
+    expect(launch.args).toEqual([bundled, "--stdio"]);
     expect(launch.env.ELECTRON_RUN_AS_NODE).toBe("1");
   });
 
   it("prefers a managed install over the bundled server", async () => {
     const managed = {
-      modulePath: require.resolve("yaml-language-server/bin/yaml-language-server"),
+      modulePath: require.resolve("./helpers/server-context"),
       version: "9.9.9",
     };
     const launch = await resolveServer("", managed);
-    expect(launch.args[0]).toBe(managed.modulePath);
+    expect(launch.args).toEqual([managed.modulePath, "--stdio"]);
     // Reported in the session details, so which copy is running is visible.
     expect(launch.version).toBe("9.9.9");
     expect((await resolveServer(process.execPath, managed)).command).toBe(process.execPath);
@@ -75,8 +88,10 @@ describe("ide-yaml adapter", () => {
     expect(adapter.id).toBe("ide-yaml");
     expect(adapter.grammarScopes).toEqual(["source.yaml"]);
     expect(adapter.settingsKeyPaths).toEqual(["ide-yaml", "core.customFileTypes"]);
-    expect(adapter.restartKeyPaths).toEqual(["ide-yaml.serverPath", "core.customFileTypes"]);
-    const launch = await adapter.resolveServer(serverContext({ rootPath: __dirname }));
+    expect(adapter.stdioServer.configuredPathKey).toBe("ide-yaml.serverPath");
+    expect(adapter.stdioServer.allowShellWrapper).toBeTrue();
+    expect(adapter.restartKeyPaths).toEqual(["core.customFileTypes"]);
+    const launch = await resolveAdapterServer(adapter, serverContext({ rootPath: __dirname }));
     expect(launch.cwd).toBe(__dirname);
     expect(launch.transport).toBe("stdio");
   });
@@ -188,13 +203,14 @@ describe("ide-yaml feature contracts", () => {
 });
 
 describe("ide-yaml shared server resolution", () => {
+  afterEach(() => lumine.config.unset(stdioServer.configuredPathKey));
+
   it("uses the configured server without reading an invalid managed installation", async () => {
     const getManagedServer = jasmine
       .createSpy("getManagedServer")
       .and.throwError("The managed installation is corrupt.");
     const context = serverContext({ rootPath: __dirname, getManagedServer });
-    const { resolveServer: resolveWithContext } = require("../lib/server");
-    const launch = await resolveWithContext(context, process.execPath);
+    const launch = await resolveServerWithContext(context, process.execPath);
     expect(launch.command).toBe(process.execPath);
     expect(launch.version).toBeUndefined();
     expect(getManagedServer).not.toHaveBeenCalled();
@@ -205,16 +221,14 @@ describe("ide-yaml shared server resolution", () => {
       .createSpy("getManagedServer")
       .and.throwError("The managed installation is corrupt.");
     const context = serverContext({ rootPath: __dirname, getManagedServer });
-    const { resolveServer: resolveWithContext } = require("../lib/server");
-    await expectAsync(resolveWithContext(context, "")).toBeRejectedWithError(
+    await expectAsync(resolveServerWithContext(context, "")).toBeRejectedWithError(
       "The managed installation is corrupt.",
     );
     expect(getManagedServer).toHaveBeenCalledOnceWith();
   });
 
   it("preserves an unavailable selection as null", async () => {
-    const { resolveServer: resolveWithContext } = require("../lib/server");
     const resolver = { select: jasmine.createSpy("select").and.resolveTo(null) };
-    expect(await resolveWithContext({ rootPath: __dirname, resolver }, "")).toBeNull();
+    expect(await resolveServerWithContext({ rootPath: __dirname, resolver }, "")).toBeNull();
   });
 });
