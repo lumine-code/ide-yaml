@@ -151,6 +151,38 @@ describe("ide-yaml adapter", () => {
     await lumine.packages.deactivatePackage("language-yaml");
   });
 
+  it("resolves indentation from the first split only for formatting sections", async () => {
+    const filePath = path.join(__dirname, "indexed.yaml");
+    const editor = await lumine.workspace.open(filePath);
+    const split = editor.copy();
+    try {
+      lumine.workspace.paneForItem(editor).splitRight({ items: [split] });
+      editor.setTabLength(3);
+      editor.setSoftTabs(false);
+      split.setTabLength(7);
+      split.setSoftTabs(true);
+      const uri = pathToFileURL(filePath).href;
+      const lookup = spyOn(lumine.workspace, "getTextEditorsForPath").and.callThrough();
+      const allEditors = spyOn(lumine.workspace, "getTextEditors").and.callThrough();
+      for (const section of [undefined, "yaml", "http", "files", "other"])
+        adapter.getWorkspaceConfiguration(section, uri);
+      adapter.getWorkspaceConfiguration("editor", "file:///invalid%ZZ.yaml");
+      expect(lookup).not.toHaveBeenCalled();
+
+      expect(adapter.getWorkspaceConfiguration("[yaml]", uri)["editor.tabSize"]).toBe(3);
+      expect(adapter.getWorkspaceConfiguration("editor", uri)).toEqual({
+        detectIndentation: false,
+        tabSize: 3,
+        insertSpaces: false,
+      });
+      expect(lookup).toHaveBeenCalledTimes(2);
+      expect(allEditors).not.toHaveBeenCalled();
+    } finally {
+      split.destroy();
+      editor.destroy();
+    }
+  });
+
   it("offers switches for exactly the capabilities the server advertises", () => {
     const { configSchema } = require("../package.json");
     expect(Object.keys(configSchema.features.properties)).toEqual([
