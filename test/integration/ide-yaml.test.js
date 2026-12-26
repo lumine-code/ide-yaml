@@ -1,13 +1,19 @@
-const { resolveAdapterServer, serverContext } = require("./helpers/server-context");
+const { describe, afterEach, it, beforeEach, mock } = require("node:test");
+const assert = require("node:assert/strict");
+const specDirectory = require("node:path").resolve(__dirname, "../../spec");
+const { resolveAdapterServer, serverContext } = require("../../spec/helpers/server-context");
 const path = require("path");
 const { pathToFileURL } = require("url");
-const { managedServer, stdioServer } = require("../lib/server");
+const { managedServer, stdioServer } = require("../../lib/server");
 const resolveServerWithContext = (context, configuredPath) => {
   lumine.config.set(stdioServer.configuredPathKey, configuredPath);
   return resolveAdapterServer({ stdioServer }, context);
 };
 const resolveServer = (configuredPath, managedServer = null) =>
-  resolveServerWithContext(serverContext({ rootPath: __dirname, managedServer }), configuredPath);
+  resolveServerWithContext(
+    serverContext({ rootPath: specDirectory, managedServer }),
+    configuredPath,
+  );
 
 const registerAdapter = () => {
   let adapter;
@@ -28,45 +34,45 @@ describe("ide-yaml server resolution", () => {
 
   it("prefers the configured path", async () => {
     const launch = await resolveServer(process.execPath);
-    expect(launch.command).toBe(process.execPath);
-    expect(launch.args).toEqual(["--stdio"]);
-    expect(launch.cwd).toBe(__dirname);
+    assert.equal(launch.command, process.execPath);
+    assert.deepEqual(launch.args, ["--stdio"]);
+    assert.equal(launch.cwd, specDirectory);
   });
 
   it("runs a configured JavaScript entry with Node", async () => {
-    const configured = require.resolve("./helpers/server-context");
+    const configured = require.resolve("../../spec/helpers/server-context");
     const launch = await resolveServer(configured);
-    expect(launch.command).toBe(process.execPath);
-    expect(launch.args).toEqual([configured, "--stdio"]);
-    expect(launch.env.ELECTRON_RUN_AS_NODE).toBe("1");
+    assert.equal(launch.command, process.execPath);
+    assert.deepEqual(launch.args, [configured, "--stdio"]);
+    assert.equal(launch.env.ELECTRON_RUN_AS_NODE, "1");
   });
 
   it("falls back to the bundled server module", async () => {
     const launch = await resolveServer("");
-    expect(launch.command).toBe(process.execPath);
+    assert.equal(launch.command, process.execPath);
     const bundled = require.resolve("yaml-language-server/bin/yaml-language-server");
-    expect(launch.args).toEqual([bundled, "--stdio"]);
-    expect(launch.env.ELECTRON_RUN_AS_NODE).toBe("1");
+    assert.deepEqual(launch.args, [bundled, "--stdio"]);
+    assert.equal(launch.env.ELECTRON_RUN_AS_NODE, "1");
   });
 
   it("prefers a managed install over the bundled server", async () => {
     const managed = {
-      modulePath: require.resolve("./helpers/server-context"),
+      modulePath: require.resolve("../../spec/helpers/server-context"),
       version: "9.9.9",
     };
     const launch = await resolveServer("", managed);
-    expect(launch.args).toEqual([managed.modulePath, "--stdio"]);
+    assert.deepEqual(launch.args, [managed.modulePath, "--stdio"]);
     // Reported in the session details, so which copy is running is visible.
-    expect(launch.version).toBe("9.9.9");
-    expect((await resolveServer(process.execPath, managed)).command).toBe(process.execPath);
+    assert.equal(launch.version, "9.9.9");
+    assert.equal((await resolveServer(process.execPath, managed)).command, process.execPath);
   });
 
   it("declares the bundled floor so uninstall falls back", () => {
     // The dependency is always present, so removing the managed copy returns to
     // a working server rather than to none.
-    expect(managedServer.source).toBe("npm");
-    expect(managedServer.bundled).toBe(true);
-    expect(managedServer.module).toContain("node_modules/");
+    assert.equal(managedServer.source, "npm");
+    assert.equal(managedServer.bundled, true);
+    assert.ok(managedServer.module.includes("node_modules/"));
   });
 });
 
@@ -85,15 +91,15 @@ describe("ide-yaml adapter", () => {
   });
 
   it("registers with the language-server service", async () => {
-    expect(adapter.id).toBe("ide-yaml");
-    expect(adapter.grammarScopes).toEqual(["source.yaml"]);
-    expect(adapter.settingsKeyPaths).toEqual(["ide-yaml", "core.customFileTypes"]);
-    expect(adapter.stdioServer.configuredPathKey).toBe("ide-yaml.serverPath");
-    expect(adapter.stdioServer.allowShellWrapper).toBeTrue();
-    expect(adapter.restartKeyPaths).toEqual(["core.customFileTypes"]);
-    const launch = await resolveAdapterServer(adapter, serverContext({ rootPath: __dirname }));
-    expect(launch.cwd).toBe(__dirname);
-    expect(launch.transport).toBe("stdio");
+    assert.equal(adapter.id, "ide-yaml");
+    assert.deepEqual(adapter.grammarScopes, ["source.yaml"]);
+    assert.deepEqual(adapter.settingsKeyPaths, ["ide-yaml", "core.customFileTypes"]);
+    assert.equal(adapter.stdioServer.configuredPathKey, "ide-yaml.serverPath");
+    assert.equal(adapter.stdioServer.allowShellWrapper, true);
+    assert.deepEqual(adapter.restartKeyPaths, ["core.customFileTypes"]);
+    const launch = await resolveAdapterServer(adapter, serverContext({ rootPath: specDirectory }));
+    assert.equal(launch.cwd, specDirectory);
+    assert.equal(launch.transport, "stdio");
   });
 
   it("keeps server capabilities available for grammar-scoped feature overrides", () => {
@@ -103,10 +109,10 @@ describe("ide-yaml adapter", () => {
     lumine.config.set("ide-yaml.features.format", false);
 
     const yaml = adapter.getWorkspaceConfiguration("yaml");
-    expect(yaml.validate).toBe(true);
-    expect(yaml.completion).toBe(true);
-    expect(yaml.hover).toBe(true);
-    expect(yaml.format.enable).toBe(true);
+    assert.equal(yaml.validate, true);
+    assert.equal(yaml.completion, true);
+    assert.equal(yaml.hover, true);
+    assert.equal(yaml.format.enable, true);
   });
 
   it("transcribes schema and formatter settings", () => {
@@ -118,41 +124,41 @@ describe("ide-yaml adapter", () => {
     lumine.config.set("ide-yaml.yaml.flowSequence", "forbid");
 
     const yaml = adapter.getSettings().yaml;
-    expect(yaml.schemas["schema.json"]).toEqual(["config/*.yaml"]);
-    expect(yaml.customTags).toEqual(["!Ref scalar"]);
-    expect(yaml.format.printWidth).toBe(100);
-    expect(yaml.style.flowSequence).toBe("forbid");
+    assert.deepEqual(yaml.schemas["schema.json"], ["config/*.yaml"]);
+    assert.deepEqual(yaml.customTags, ["!Ref scalar"]);
+    assert.equal(yaml.format.printWidth, 100);
+    assert.equal(yaml.style.flowSequence, "forbid");
   });
 
   it("answers the configuration sections the server pulls", async () => {
     await lumine.packages.activatePackage("language-yaml");
     lumine.config.set("editor.tabLength", 6);
-    const filePath = path.join(__dirname, "fixture.yaml");
+    const filePath = path.join(specDirectory, "fixture.yaml");
     const editor = await lumine.workspace.open(filePath);
     editor.setTabLength(3);
     editor.setSoftTabs(true);
     const uri = pathToFileURL(filePath).href;
 
-    expect(adapter.getWorkspaceConfiguration("yaml", uri).yamlVersion).toBe("1.2");
-    expect(adapter.getWorkspaceConfiguration("http", uri).proxyStrictSSL).toBe(false);
-    expect(adapter.getWorkspaceConfiguration("[yaml]", uri)["editor.tabSize"]).toBe(3);
-    expect(adapter.getWorkspaceConfiguration("editor", uri).detectIndentation).toBe(false);
+    assert.equal(adapter.getWorkspaceConfiguration("yaml", uri).yamlVersion, "1.2");
+    assert.equal(adapter.getWorkspaceConfiguration("http", uri).proxyStrictSSL, false);
+    assert.equal(adapter.getWorkspaceConfiguration("[yaml]", uri)["editor.tabSize"], 3);
+    assert.equal(adapter.getWorkspaceConfiguration("editor", uri).detectIndentation, false);
     const lowerDriveUri = process.platform === "win32" ? uri.toLowerCase() : uri;
-    expect(adapter.getWorkspaceConfiguration("[yaml]", lowerDriveUri)["editor.tabSize"]).toBe(3);
+    assert.equal(adapter.getWorkspaceConfiguration("[yaml]", lowerDriveUri)["editor.tabSize"], 3);
     lumine.config.set("core.customFileTypes", { "source.yaml": ["workflow", ".pipeline"] });
     const associations = adapter.getWorkspaceConfiguration("files", uri).associations;
-    expect(associations["*.yaml"]).toBe("yaml");
-    expect(associations["*.sls"]).toBe("yaml");
-    expect(associations.Boxfile).toBe("yaml");
-    expect(associations[".clang-format"]).toBe("yaml");
-    expect(associations["*.sublime-syntax"]).toBe("yaml");
-    expect(associations["*.workflow"]).toBe("yaml");
-    expect(associations["*.pipeline"]).toBe("yaml");
+    assert.equal(associations["*.yaml"], "yaml");
+    assert.equal(associations["*.sls"], "yaml");
+    assert.equal(associations.Boxfile, "yaml");
+    assert.equal(associations[".clang-format"], "yaml");
+    assert.equal(associations["*.sublime-syntax"], "yaml");
+    assert.equal(associations["*.workflow"], "yaml");
+    assert.equal(associations["*.pipeline"], "yaml");
     await lumine.packages.deactivatePackage("language-yaml");
   });
 
-  it("resolves indentation from the first split only for formatting sections", async () => {
-    const filePath = path.join(__dirname, "indexed.yaml");
+  it("resolves indentation from the first split only for formatting sections", async (t) => {
+    const filePath = path.join(specDirectory, "indexed.yaml");
     const editor = await lumine.workspace.open(filePath);
     const split = editor.copy();
     try {
@@ -162,21 +168,21 @@ describe("ide-yaml adapter", () => {
       split.setTabLength(7);
       split.setSoftTabs(true);
       const uri = pathToFileURL(filePath).href;
-      const lookup = spyOn(lumine.workspace, "getTextEditorsForPath").and.callThrough();
-      const allEditors = spyOn(lumine.workspace, "getTextEditors").and.callThrough();
+      const lookup = t.mock.method(lumine.workspace, "getTextEditorsForPath");
+      const allEditors = t.mock.method(lumine.workspace, "getTextEditors");
       for (const section of [undefined, "yaml", "http", "files", "other"])
         adapter.getWorkspaceConfiguration(section, uri);
       adapter.getWorkspaceConfiguration("editor", "file:///invalid%ZZ.yaml");
-      expect(lookup).not.toHaveBeenCalled();
+      assert.equal(lookup.mock.callCount(), 0);
 
-      expect(adapter.getWorkspaceConfiguration("[yaml]", uri)["editor.tabSize"]).toBe(3);
-      expect(adapter.getWorkspaceConfiguration("editor", uri)).toEqual({
+      assert.equal(adapter.getWorkspaceConfiguration("[yaml]", uri)["editor.tabSize"], 3);
+      assert.deepEqual(adapter.getWorkspaceConfiguration("editor", uri), {
         detectIndentation: false,
         tabSize: 3,
         insertSpaces: false,
       });
-      expect(lookup).toHaveBeenCalledTimes(2);
-      expect(allEditors).not.toHaveBeenCalled();
+      assert.equal(lookup.mock.callCount(), 2);
+      assert.equal(allEditors.mock.callCount(), 0);
     } finally {
       split.destroy();
       editor.destroy();
@@ -184,8 +190,8 @@ describe("ide-yaml adapter", () => {
   });
 
   it("offers switches for exactly the capabilities the server advertises", () => {
-    const { configSchema } = require("../package.json");
-    expect(Object.keys(configSchema.features.properties)).toEqual([
+    const { configSchema } = require("../../package.json");
+    assert.deepEqual(Object.keys(configSchema.features.properties), [
       "diagnostics",
       "autocomplete",
       "hover",
@@ -211,7 +217,7 @@ describe("ide-yaml feature contracts", () => {
     "codeActions",
     "codeLens",
   ];
-  const definitions = require("../package.json").configSchema.features.properties;
+  const definitions = require("../../package.json").configSchema.features.properties;
 
   beforeEach(async () => {
     await lumine.packages.activatePackage("ide-yaml");
@@ -224,12 +230,12 @@ describe("ide-yaml feature contracts", () => {
 
   for (const feature of features) {
     it(`exposes ${feature} as an independent enabled-by-default switch`, () => {
-      expect(definitions[feature].type).toBe("boolean");
-      expect(definitions[feature].default).toBe(true);
+      assert.equal(definitions[feature].type, "boolean");
+      assert.equal(definitions[feature].default, true);
       const keyPath = `ide-yaml.features.${feature}`;
-      expect(lumine.config.get(keyPath)).toBe(true);
+      assert.equal(lumine.config.get(keyPath), true);
       lumine.config.set(keyPath, false);
-      expect(lumine.config.get(keyPath)).toBe(false);
+      assert.equal(lumine.config.get(keyPath), false);
     });
   }
 });
@@ -238,29 +244,32 @@ describe("ide-yaml shared server resolution", () => {
   afterEach(() => lumine.config.unset(stdioServer.configuredPathKey));
 
   it("uses the configured server without reading an invalid managed installation", async () => {
-    const getManagedServer = jasmine
-      .createSpy("getManagedServer")
-      .and.throwError("The managed installation is corrupt.");
-    const context = serverContext({ rootPath: __dirname, getManagedServer });
+    const getManagedServer = mock.fn(() => {
+      throw new Error("The managed installation is corrupt.");
+    });
+    const context = serverContext({ rootPath: specDirectory, getManagedServer });
     const launch = await resolveServerWithContext(context, process.execPath);
-    expect(launch.command).toBe(process.execPath);
-    expect(launch.version).toBeUndefined();
-    expect(getManagedServer).not.toHaveBeenCalled();
+    assert.equal(launch.command, process.execPath);
+    assert.equal(launch.version, undefined);
+    assert.equal(getManagedServer.mock.callCount(), 0);
   });
 
   it("reports an invalid managed installation before considering the bundled server", async () => {
-    const getManagedServer = jasmine
-      .createSpy("getManagedServer")
-      .and.throwError("The managed installation is corrupt.");
-    const context = serverContext({ rootPath: __dirname, getManagedServer });
-    await expectAsync(resolveServerWithContext(context, "")).toBeRejectedWithError(
-      "The managed installation is corrupt.",
+    const getManagedServer = mock.fn(() => {
+      throw new Error("The managed installation is corrupt.");
+    });
+    const context = serverContext({ rootPath: specDirectory, getManagedServer });
+    await assert.rejects(resolveServerWithContext(context, ""), {
+      message: "The managed installation is corrupt.",
+    });
+    assert.deepEqual(
+      getManagedServer.mock.calls.map((call) => call.arguments),
+      [[]],
     );
-    expect(getManagedServer).toHaveBeenCalledOnceWith();
   });
 
   it("preserves an unavailable selection as null", async () => {
-    const resolver = { select: jasmine.createSpy("select").and.resolveTo(null) };
-    expect(await resolveServerWithContext({ rootPath: __dirname, resolver }, "")).toBeNull();
+    const resolver = { select: mock.fn(async () => null) };
+    assert.equal(await resolveServerWithContext({ rootPath: specDirectory, resolver }, ""), null);
   });
 });
